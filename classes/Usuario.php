@@ -43,7 +43,7 @@ class Usuario {
         return false;
     }
     // Método para autenticar o usuário
-    public function login($email_digitado, $senha_digitada) {
+    public function fazerLogin($email_digitado, $senha_digitada) {
         // 1. Buscamos o usuário no banco APENAS pelo email
         $query = "SELECT id, nome, senha, papel FROM " . $this->tabela . " WHERE email = :email LIMIT 1";
         $stmt = $this->conn->prepare($query);
