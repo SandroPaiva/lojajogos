@@ -11,17 +11,19 @@ class Carrinho {
     }
 
     // Método para adicionar ao carrinho com lógica de "Upsert"
-    public function adicionar() {
+    public function adicionarItem($usuario_id, $jogo_id, $quantidade) {
         // INSERT ... ON DUPLICATE KEY UPDATE: Se tentar inserir o mesmo jogo para o mesmo usuário,
         // em vez de dar erro, ele apenas soma 1 na quantidade existente.
         $query = "INSERT INTO " . $this->tabela . " (usuario_id, jogo_id, quantidade) 
-                  VALUES (:usuario_id, :jogo_id, 1) 
-                  ON DUPLICATE KEY UPDATE quantidade = quantidade + 1";
+                  VALUES (:usuario_id, :jogo_id, :quantidade) 
+                  ON DUPLICATE KEY UPDATE quantidade = quantidade + :quantidade_upd";
 
         $stmt = $this->conn->prepare($query);
 
-        $stmt->bindParam(":usuario_id", $this->usuario_id);
-        $stmt->bindParam(":jogo_id", $this->jogo_id);
+        $stmt->bindParam(":usuario_id", $usuario_id);
+        $stmt->bindParam(":jogo_id", $jogo_id);
+        $stmt->bindParam(":quantidade", $quantidade);
+        $stmt->bindParam(":quantidade_upd", $quantidade); // Novo bind para o UPDATE
 
         if($stmt->execute()) {
             return true;
