@@ -115,8 +115,28 @@ if ($acao === 'listar') {
     
     // Chama a View para renderizar a tela
     require_once 'views/carrinho.php'; 
+    
+    } elseif ($acao === 'remover_carrinho') {
+    
+    if (!isset($_SESSION['usuario_logado'])) {
+        header("Location: index.php?acao=login");
+        exit;
+    }
 
-} else {
+    // Captura o ID do jogo passado na URL
+    $jogo_id = $_GET['id'] ?? null;
+    
+    if ($jogo_id) {
+        require_once 'classes/Carrinho.php';
+        $carrinho = new Carrinho($db);
+        $carrinho->removerItem($_SESSION['usuario_id'], $jogo_id);
+    }
+
+    // Redireciona de volta para a tela do carrinho atualizada
+    header("Location: index.php?acao=ver_carrinho");
+    exit;
+
+    } else {
     echo "<h2>Página não encontrada ou ação inválida.</h2>";
 }
 ?>

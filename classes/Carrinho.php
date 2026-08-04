@@ -31,17 +31,51 @@ class Carrinho {
         return false;
     }
     public function listarItens($usuario_id) { 
-        $query = "SELECT c.quantidade, j.titulo, j.preco 
+        $query = "SELECT c.quantidade, j.id AS jogo_id, j.titulo AS nome, j.preco 
                   FROM " . $this->tabela . " c
                   INNER JOIN jogos j ON c.jogo_id = j.id 
                   WHERE c.usuario_id = :usuario_id";
-//A clausula ON c.jogo_id = j.id dentro do INNER JOIN serve para unir as tabelas carrinho e jogos com base no ID do jogo, permitindo que você obtenha informações detalhadas sobre cada item no carrinho, como nome e preço, além da quantidade.
+
         $stmt = $this->conn->prepare($query);
         $stmt->bindParam(":usuario_id", $usuario_id);
         $stmt->execute();
 
         // Retorna todos os itens encontrados em formato de array associativo
         return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+    
+    public function removerItem($usuario_id, $jogo_id) {
+        // Passo 1: Verifica a quantidade atual do item no carrinho
+        $queryBusca = "SELECT quantidade FROM " . $this->tabela . " 
+                       WHERE usuario_id = :usuario_id AND jogo_id = :jogo_id";
+        $stmtBusca = $this->conn->prepare($queryBusca);
+        $stmtBusca->bindParam(":usuario_id", $usuario_id);
+        $stmtBusca->bindParam(":jogo_id", $jogo_id);
+        $stmtBusca->execute();
+        
+        $item = $stmtBusca->fetch(PDO::FETCH_ASSOC);
+
+        if ($item) {
+            if ($item['quantidade'] > 1) {
+                // Passo 2a: Se tem mais de 1, diminui a quantidade
+                $queryUpdate = "UPDATE " . $this->tabela . " 
+                                SET quantidade = quantidade - 1 
+                                WHERE usuario_id = :usuario_id AND jogo_id = :jogo_id";
+                $stmtUpdate = $this->conn->prepare($queryUpdate);
+                $stmtUpdate->bindParam(":usuario_id", $usuario_id);
+                $stmtUpdate->bindParam(":jogo_id", $jogo_id);
+                return $stmtUpdate->execute();
+            } else {
+                // Passo 2b: Se tem apenas 1, remove o registro completamente
+                $queryDelete = "DELETE FROM " . $this->tabela . " 
+                                WHERE usuario_id = :usuario_id AND jogo_id = :jogo_id";
+                $stmtDelete = $this->conn->prepare($queryDelete);
+                $stmtDelete->bindParam(":usuario_id", $usuario_id);
+                $stmtDelete->bindParam(":jogo_id", $jogo_id);
+                return $stmtDelete->execute();
+            }
+        }
+        return false;
     }
 }
 ?>

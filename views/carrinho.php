@@ -13,6 +13,7 @@
             <th>Preço Unitário</th>
             <th>Quantidade</th>
             <th>Subtotal</th>
+            <th>Ação</th>
         </tr>
         
         <?php 
@@ -23,10 +24,11 @@
                 $total_geral += $subtotal;
         ?>
             <tr>
-                <td><?php echo htmlspecialchars($item['titulo']); ?></td>
+                <td><?php echo htmlspecialchars($item['nome']); ?></td>
                 <td>R$ <?php echo number_format($item['preco'], 2, ',', '.'); ?></td>
                 <td><?php echo $item['quantidade']; ?></td>
                 <td>R$ <?php echo number_format($subtotal, 2, ',', '.'); ?></td>
+                <td><a href="index.php?acao=remover_carrinho&id=<?php echo $item['jogo_id']; ?>">Remover</a></td>
             </tr>
         <?php 
             } 
