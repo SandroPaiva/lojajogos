@@ -30,5 +30,18 @@ class Carrinho {
         }
         return false;
     }
+    public function listarItens($usuario_id) { 
+        $query = "SELECT c.quantidade, j.titulo, j.preco 
+                  FROM " . $this->tabela . " c
+                  INNER JOIN jogos j ON c.jogo_id = j.id 
+                  WHERE c.usuario_id = :usuario_id";
+//A clausula ON c.jogo_id = j.id dentro do INNER JOIN serve para unir as tabelas carrinho e jogos com base no ID do jogo, permitindo que você obtenha informações detalhadas sobre cada item no carrinho, como nome e preço, além da quantidade.
+        $stmt = $this->conn->prepare($query);
+        $stmt->bindParam(":usuario_id", $usuario_id);
+        $stmt->execute();
+
+        // Retorna todos os itens encontrados em formato de array associativo
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
 }
 ?>

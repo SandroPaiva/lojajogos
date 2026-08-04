@@ -100,10 +100,21 @@ if ($acao === 'listar') {
     }
 
 } elseif ($acao === 'ver_carrinho') {
-    // Aqui você listará os itens (Faremos a View em breve)
-    echo "<h2>Seu Carrinho de Compras</h2>";
-    echo "<p>Item adicionado com sucesso!</p>";
-    // require_once 'views/carrinho.php'; 
+    
+    // Proteção de rota
+    if (!isset($_SESSION['usuario_logado'])) {
+        header("Location: index.php?acao=login");
+        exit;
+    }
+
+    require_once 'classes/Carrinho.php';
+    $carrinho = new Carrinho($db);
+    
+    // Busca os itens passando o ID da sessão
+    $itens_carrinho = $carrinho->listarItens($_SESSION['usuario_id']);
+    
+    // Chama a View para renderizar a tela
+    require_once 'views/carrinho.php'; 
 
 } else {
     echo "<h2>Página não encontrada ou ação inválida.</h2>";
