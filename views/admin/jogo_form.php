@@ -2,7 +2,9 @@
 $editando = !empty($jogo_edicao);
 $titulo_pagina = $editando ? 'Editar Jogo' : 'Novo Jogo';
 require_once __DIR__ . '/../partials/header.php';
+
 $plataformasSelecionadas = $jogo_edicao['plataformas_ids'] ?? [];
+$telasSalvas = $jogo_edicao['telas'] ?? [];
 ?>
 
 <div class="section-header">
@@ -10,8 +12,10 @@ $plataformasSelecionadas = $jogo_edicao['plataformas_ids'] ?? [];
     <a class="btn btn-secondary btn-sm" href="index.php?acao=admin">&larr; Voltar ao Painel</a>
 </div>
 
-<div class="card" style="max-width: 780px;">
-    <form action="index.php?acao=admin_salvar_jogo" method="POST">
+<?php require_once __DIR__ . '/_subnav.php'; ?>
+
+<div class="card" style="max-width: 920px;">
+    <form action="index.php?acao=admin_salvar_jogo" method="POST" enctype="multipart/form-data">
         <?= Security::campoCsrf() ?>
         <?php if ($editando): ?>
             <input type="hidden" name="id" value="<?= (int)$jogo_edicao['id'] ?>">
@@ -80,18 +84,95 @@ $plataformasSelecionadas = $jogo_edicao['plataformas_ids'] ?? [];
         </div>
 
         <div class="form-group">
-            <label for="imagem_url">URL da Capa (opcional)</label>
-            <input class="form-control" type="url" id="imagem_url" name="imagem_url"
-                   placeholder="https://exemplo.com/capa.jpg"
-                   value="<?= Security::e($jogo_edicao['imagem_url'] ?? '') ?>">
-        </div>
-
-        <div class="form-group">
             <label for="descricao">Sinopse / Descrição</label>
-            <textarea class="form-control" id="descricao" name="descricao" rows="4"><?= Security::e($jogo_edicao['descricao'] ?? '') ?></textarea>
+            <textarea class="form-control" id="descricao" name="descricao" rows="3"><?= Security::e($jogo_edicao['descricao'] ?? '') ?></textarea>
         </div>
 
-        <div style="display:flex; gap:0.75rem;">
+        <hr style="border-color: var(--border); margin: 1.5rem 0;">
+        <h3 style="margin-top:0;">Mídias do Jogo (Imagem Principal, 4 Telas Opcionais e Gameplay YouTube)</h3>
+
+        <!-- 1. IMAGEM PRINCIPAL DO JOGO -->
+        <div class="slot-box" style="margin-bottom:1.15rem;">
+            <label for="imagem_capa" style="font-weight:700; display:block; margin-bottom:0.45rem;">
+                Imagem Principal do Jogo (Capa) *
+            </label>
+
+            <?php if (!empty($jogo_edicao['imagem_url'])): ?>
+                <div style="margin-bottom:0.65rem;">
+                    <img class="thumb-preview" style="max-width:260px;"
+                         src="<?= Security::e($jogo_edicao['imagem_url']) ?>" alt="Capa Atual">
+                    <div style="font-size:0.8rem; color:var(--text-muted);">
+                        Atual: <code><?= Security::e($jogo_edicao['imagem_url']) ?></code>
+                    </div>
+                </div>
+            <?php endif; ?>
+
+            <div class="form-row">
+                <div class="form-group" style="margin-bottom:0.4rem;">
+                    <label for="imagem_capa" style="font-size:0.83rem; color:var(--text-muted);">
+                        Enviar arquivo de imagem (JPG, PNG, WEBP, GIF até 2 MB)
+                    </label>
+                    <input class="form-control" type="file" id="imagem_capa" name="imagem_capa"
+                           accept="image/jpeg,image/png,image/webp,image/gif">
+                </div>
+
+                <div class="form-group" style="margin-bottom:0.4rem;">
+                    <label for="imagem_url" style="font-size:0.83rem; color:var(--text-muted);">
+                        Ou informe URL/caminho da capa
+                    </label>
+                    <input class="form-control" type="text" id="imagem_url" name="imagem_url"
+                           placeholder="https://exemplo.com/capa.jpg"
+                           value="<?= Security::e($jogo_edicao['imagem_url'] ?? '') ?>">
+                </div>
+            </div>
+        </div>
+
+        <!-- 2. ATÉ 4 IMAGENS OPCIONAIS COM AS TELAS DO GAME -->
+        <div style="margin-bottom:1.25rem;">
+            <label style="font-weight:700; display:block; margin-bottom:0.5rem;">
+                Telas do Game (até 4 imagens opcionais — Screenshots)
+            </label>
+            <div class="slot-grid">
+                <?php for ($slot = 1; $slot <= 4; $slot++): ?>
+                    <?php $telaAtual = $telasSalvas[$slot] ?? ''; ?>
+                    <div class="slot-box">
+                        <div style="font-weight:600; font-size:0.9rem; margin-bottom:0.45rem;">
+                            Tela <?= $slot ?> <span style="color:var(--text-muted); font-weight:400;">(opcional)</span>
+                        </div>
+
+                        <?php if ($telaAtual !== ''): ?>
+                            <img class="thumb-preview" src="<?= Security::e($telaAtual) ?>" alt="Tela <?= $slot ?>">
+                            <label class="checkbox-item" style="margin-bottom:0.55rem; color:#fca5a5; font-size:0.82rem;">
+                                <input type="checkbox" name="remover_tela[]" value="<?= $slot ?>">
+                                Remover Tela <?= $slot ?>
+                            </label>
+                        <?php endif; ?>
+
+                        <div style="margin-bottom:0.45rem;">
+                            <input class="form-control" type="file" name="tela_arquivo_<?= $slot ?>"
+                                   accept="image/jpeg,image/png,image/webp,image/gif">
+                        </div>
+
+                        <input class="form-control" type="text" name="telas_url[<?= $slot ?>]"
+                               placeholder="Ou URL da Tela <?= $slot ?> (opcional)"
+                               value="<?= Security::e($telaAtual) ?>">
+                    </div>
+                <?php endfor; ?>
+            </div>
+        </div>
+
+        <!-- 3. LINK COM O GAMEPLAY NO YOUTUBE -->
+        <div class="form-group">
+            <label for="youtube_url">Link do Gameplay no YouTube (opcional)</label>
+            <input class="form-control" type="url" id="youtube_url" name="youtube_url"
+                   placeholder="https://www.youtube.com/watch?v=E3Huy2cdih0 ou https://youtu.be/E3Huy2cdih0"
+                   value="<?= Security::e($jogo_edicao['youtube_url'] ?? '') ?>">
+            <small style="color: var(--text-muted);">
+                Aceita links no formato <code>youtube.com/watch?v=...</code>, <code>youtu.be/...</code> ou <code>youtube.com/shorts/...</code>.
+            </small>
+        </div>
+
+        <div style="display:flex; gap:0.75rem; margin-top:1.25rem;">
             <button type="submit" class="btn btn-success">
                 <?= $editando ? 'Salvar Alterações' : 'Cadastrar Jogo' ?>
             </button>

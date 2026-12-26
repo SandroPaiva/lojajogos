@@ -1,5 +1,7 @@
 <?php
 
+require_once __DIR__ . '/PerfilAcesso.php';
+
 class Loja {
     private PDO $conn;
     private string $tabela = 'lojas';
@@ -44,21 +46,20 @@ class Loja {
     }
 
     public static function gerarSlug(string $texto): string {
-        $slug = mb_strtolower(trim($texto), 'UTF-8');
         $mapa = [
-            'á'=>'a','à'=>'a','ã'=>'a','â'=>'a','ä'=>'a',
-            'é'=>'e','è'=>'e','ê'=>'e','ë'=>'e',
-            'í'=>'i','ì'=>'i','î'=>'i','ï'=>'i',
-            'ó'=>'o','ò'=>'o','õ'=>'o','ô'=>'o','ö'=>'o',
-            'ú'=>'u','ù'=>'u','û'=>'u','ü'=>'u',
-            'ç'=>'c','ñ'=>'n'
+            'á'=>'a','à'=>'a','ã'=>'a','â'=>'a','ä'=>'a','Á'=>'a','À'=>'a','Ã'=>'a','Â'=>'a','Ä'=>'a',
+            'é'=>'e','è'=>'e','ê'=>'e','ë'=>'e','É'=>'e','È'=>'e','Ê'=>'e','Ë'=>'e',
+            'í'=>'i','ì'=>'i','î'=>'i','ï'=>'i','Í'=>'i','Ì'=>'i','Î'=>'i','Ï'=>'i',
+            'ó'=>'o','ò'=>'o','õ'=>'o','ô'=>'o','ö'=>'o','Ó'=>'o','Ò'=>'o','Õ'=>'o','Ô'=>'o','Ö'=>'o',
+            'ú'=>'u','ù'=>'u','û'=>'u','ü'=>'u','Ú'=>'u','Ù'=>'u','Û'=>'u','Ü'=>'u',
+            'ç'=>'c','Ç'=>'c','ñ'=>'n','Ñ'=>'n'
         ];
-        $slug = strtr($slug, $mapa);
+        $slug = strtolower(strtr(trim($texto), $mapa));
         $slug = preg_replace('/[^a-z0-9]+/', '-', $slug) ?? '';
         return trim($slug, '-');
     }
 
-    // Onboarding SaaS: cria um novo tenant (loja), categorias padrão e o usuário administrador em uma única transação
+    // Onboarding SaaS: cria loja, os 4 perfis padrão configuráveis, categorias iniciais e o ADM da loja
     public function criarComAdmin(
         string $nomeLoja,
         string $slugInformado,
@@ -66,7 +67,8 @@ class Loja {
         string $plano,
         string $nomeAdmin,
         string $emailAdmin,
-        string $senhaAdmin
+        string $senhaAdmin,
+        string $ipCliente = '127.0.0.1'
     ): array {
         $nomeLoja = trim(strip_tags($nomeLoja));
         $descricao = trim(strip_tags($descricao));
@@ -87,7 +89,6 @@ class Loja {
         if (strlen($senhaAdmin) < 6) {
             return ['sucesso' => false, 'mensagem' => 'A senha do administrador deve ter pelo menos 6 caracteres.'];
         }
-
         if ($this->buscarPorSlug($slug) !== null) {
             return ['sucesso' => false, 'mensagem' => "Já existe uma loja utilizando o slug '{$slug}'."];
         }
@@ -107,27 +108,35 @@ class Loja {
             ]);
             $lojaId = (int)$this->conn->lastInsertId();
 
-            // Categorias iniciais do novo tenant
+            // 1. Cria os 4 perfis padrão (ADM, Gerente, Vendedor e Cliente) e suas permissões
+            $perfilModel = new PerfilAcesso($this->conn);
+            $idsPerfis = $perfilModel->criarPerfisPadraoParaLoja($lojaId);
+            $perfilAdminId = $idsPerfis['admin'];
+
+            // 2. Categorias iniciais do novo tenant
             $categoriasIniciais = ['RPG', 'Ação', 'Aventura', 'Esportes', 'Estratégia', 'Mundo Aberto'];
             $stmtCat = $this->conn->prepare("INSERT INTO categorias (loja_id, nome) VALUES (:loja_id, :nome)");
             foreach ($categoriasIniciais as $catNome) {
-                $stmtCat->execute([
-                    ':loja_id' => $lojaId,
-                    ':nome' => $catNome,
-                ]);
+                $stmtCat->execute([':loja_id' => $lojaId, ':nome' => $catNome]);
             }
 
-            // Administrador proprietário da loja
+            // 3. Cria o usuário ADM da loja já registrando token de sessão única e IP
             $senhaHash = password_hash($senhaAdmin, PASSWORD_DEFAULT);
+            $sessaoToken = bin2hex(random_bytes(32));
             $stmtUsr = $this->conn->prepare(
-                "INSERT INTO usuarios (loja_id, nome, email, senha, papel)
-                 VALUES (:loja_id, :nome, :email, :senha, 'admin')"
+                "INSERT INTO usuarios
+                    (loja_id, perfil_id, nome, email, senha, papel, ativo, sessao_token_ativo, ultimo_login_ip, ultimo_login_em)
+                 VALUES
+                    (:loja_id, :perfil_id, :nome, :email, :senha, 'admin', 1, :token, :ip, NOW())"
             );
             $stmtUsr->execute([
                 ':loja_id' => $lojaId,
+                ':perfil_id' => $perfilAdminId,
                 ':nome' => $nomeAdmin,
                 ':email' => $emailAdmin,
                 ':senha' => $senhaHash,
+                ':token' => $sessaoToken,
+                ':ip' => $ipCliente,
             ]);
             $adminId = (int)$this->conn->lastInsertId();
 
@@ -138,6 +147,11 @@ class Loja {
                 'loja_id' => $lojaId,
                 'loja_nome' => $nomeLoja,
                 'loja_slug' => $slug,
+                'loja_plano' => $plano,
+                'perfil_id' => $perfilAdminId,
+                'perfil_nome' => 'ADM da Loja',
+                'permissoes' => PerfilAcesso::getPermissoesPadraoPorTipo('admin'),
+                'sessao_token' => $sessaoToken,
                 'usuario_id' => $adminId,
                 'usuario_nome' => $nomeAdmin,
                 'usuario_email' => $emailAdmin,
@@ -150,6 +164,33 @@ class Loja {
             error_log("Erro ao criar loja SaaS: " . $e->getMessage());
             return ['sucesso' => false, 'mensagem' => 'Não foi possível criar a loja. Verifique se o slug já está em uso.'];
         }
+    }
+
+    public function alterarPlano(int $loja_id, string $novo_plano): array {
+        $novo_plano = strtolower(trim($novo_plano));
+        if (!in_array($novo_plano, ['free', 'pro', 'enterprise'], true)) {
+            return ['sucesso' => false, 'mensagem' => 'Plano SaaS inválido.'];
+        }
+
+        $perfilModel = new PerfilAcesso($this->conn);
+        $usados = $perfilModel->contarUsuariosPorTipoBase($loja_id);
+        $limitesAlvo = PerfilAcesso::obterLimitesPlano($novo_plano);
+
+        foreach ($limitesAlvo as $tipo => $limite) {
+            if ($limite !== null && ($usados[$tipo] ?? 0) > $limite) {
+                $rotulo = PerfilAcesso::TIPOS_BASE[$tipo] ?? $tipo;
+                return [
+                    'sucesso' => false,
+                    'mensagem' => "Não é possível mudar para o plano " . strtoupper($novo_plano)
+                        . ": a loja possui {$usados[$tipo]} usuário(s) do tipo '{$rotulo}', mas o plano permite no máximo {$limite}.",
+                ];
+            }
+        }
+
+        $stmt = $this->conn->prepare("UPDATE {$this->tabela} SET plano = :plano WHERE id = :id");
+        $stmt->execute([':plano' => $novo_plano, ':id' => $loja_id]);
+
+        return ['sucesso' => true, 'mensagem' => 'Plano da loja atualizado para ' . strtoupper($novo_plano) . '.'];
     }
 
     public function obterMetricasPainel(int $loja_id): array {

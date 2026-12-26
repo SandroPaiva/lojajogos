@@ -6,7 +6,7 @@ require_once __DIR__ . '/partials/header.php';
 <div class="card auth-card">
     <h2 style="margin-top:0;">Entrar em uma Loja</h2>
     <p style="color: var(--text-muted); font-size:0.9rem;">
-        Selecione a loja desejada e informe suas credenciais.
+        Selecione a loja desejada e informe suas credenciais. Apenas uma sessão simultânea por usuário é permitida.
     </p>
 
     <?php if (!empty($erro)): ?>
@@ -22,7 +22,7 @@ require_once __DIR__ . '/partials/header.php';
                 <?php foreach ($lojas_ativas as $loja): ?>
                     <option value="<?= (int)$loja['id'] ?>"
                         <?= ($loja_selecionada_slug ?? '') === $loja['slug'] ? 'selected' : '' ?>>
-                        <?= Security::e($loja['nome']) ?> (<?= Security::e($loja['slug']) ?>)
+                        <?= Security::e($loja['nome']) ?> — Plano <?= Security::e(strtoupper($loja['plano'])) ?>
                     </option>
                 <?php endforeach; ?>
             </select>
@@ -51,13 +51,16 @@ require_once __DIR__ . '/partials/header.php';
     </div>
 
     <div class="hint-box">
-        <strong>Contas de demonstração (Seeds):</strong><br>
-        &bull; <strong>Pixel Vault Games:</strong>
-        Admin <code>admin@lojajogos.local</code> / <code>SenhaSegura123</code> |
-        Cliente <code>cliente@lojajogos.local</code> / <code>Cliente123!</code><br>
-        &bull; <strong>Nintendo &amp; Indie Arena:</strong>
-        Admin <code>admin@arena.local</code> / <code>SenhaSegura123</code> |
-        Cliente <code>cliente@arena.local</code> / <code>Cliente123!</code>
+        <strong>Contas de demonstração por Plano SaaS:</strong><br>
+        &bull; <strong>Pixel Vault Games (PRO):</strong><br>
+        &nbsp;&nbsp;ADM: <code>admin@lojajogos.local</code> / <code>SenhaSegura123</code><br>
+        &nbsp;&nbsp;Gerente: <code>gerente@lojajogos.local</code> / <code>Cliente123!</code><br>
+        &nbsp;&nbsp;Vendedor: <code>vendedor@lojajogos.local</code> / <code>Cliente123!</code><br>
+        &nbsp;&nbsp;Cliente: <code>cliente@lojajogos.local</code> / <code>Cliente123!</code><br>
+        &bull; <strong>Nintendo &amp; Indie Arena (ENTERPRISE):</strong>
+        ADM <code>admin@arena.local</code> / <code>SenhaSegura123</code> | Cliente <code>cliente@arena.local</code> / <code>Cliente123!</code><br>
+        &bull; <strong>Retro Arcade Pocket (FREE):</strong>
+        ADM <code>admin@retro.local</code> / <code>SenhaSegura123</code>
     </div>
 </div>
 

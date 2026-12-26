@@ -13,6 +13,8 @@ require_once __DIR__ . '/../partials/header.php';
     <a class="btn btn-secondary btn-sm" href="index.php?acao=admin">&larr; Voltar ao Painel</a>
 </div>
 
+<?php require_once __DIR__ . '/_subnav.php'; ?>
+
 <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));">
     <!-- CATEGORIAS DO TENANT -->
     <div class="card">

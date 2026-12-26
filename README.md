@@ -1,22 +1,39 @@
-# SaaS — Loja de Jogos (Multi-Tenant)
+# SaaS — Loja de Jogos (Multi-Tenant + RBAC Configurável + Mídia)
 
 Plataforma SaaS Multi-Tenant de e-commerce para lojas de jogos desenvolvida em **PHP 8+ (POO + PDO)** e **MySQL 8 / MariaDB (InnoDB)**.
 
-Cada loja (*tenant*) opera de forma isolada dentro da mesma base de dados (**Shared Database, Shared Schema** com isolamento por `loja_id`), possuindo seu próprio catálogo, categorias, preços, controle de estoque, clientes, carrinhos e histórico financeiro de pedidos.
+Cada loja (*tenant*) opera de forma isolada dentro da mesma base de dados (**Shared Database, Shared Schema** com isolamento por `loja_id`), possuindo catálogo próprio, imagens e gameplays, categorias, perfis de acesso configuráveis/clonáveis, controle de cotas de equipe por plano SaaS, bloqueio de login simultâneo e histórico financeiro de pedidos.
 
 ---
 
-## 1. Arquitetura Multi-Tenant e Modelagem de Dados
+## 1. Principais Recursos da Plataforma
 
-- **Tabela Raiz de Tenants (`lojas`)**: armazena nome, `slug` único, descrição, plano SaaS (`free`, `pro`, `enterprise`) e status de ativação.
-- **Tabelas Isoladas por Tenant (`loja_id`)**:
-  - `categorias` — `UNIQUE (loja_id, nome)`: cada loja organiza suas próprias categorias.
-  - `jogos` — `UNIQUE (loja_id, titulo)`: duas lojas diferentes podem vender o mesmo título com preços e estoques independentes.
-  - `usuarios` — `UNIQUE (loja_id, email)`: contas de `admin` (lojista) e `cliente` pertencem a cada loja.
-  - `carrinho` — `UNIQUE (usuario_id, jogo_id)` + validação de `loja_id` contra ataques IDOR entre tenants.
-  - `pedidos` e `itens_pedido` — cabeçalho financeiro por loja + itens comprados com `preco_unitario` histórico preservado.
-- **Dicionários Compartilhados da Rede SaaS**:
-  - `fabricantes`, `plataformas` e a tabela associativa N:N `jogos_plataforma`.
+### 1.1 Cadastro Completo de Jogos com Mídias e Gameplay
+- **Imagem Principal do Jogo (Capa)**: envio seguro de arquivo (`JPG`, `PNG`, `WEBP`, `GIF` até 2 MB validado via `finfo` + `getimagesize()`) ou URL externa.
+- **Até 4 Imagens Opcionais com as Telas do Game (Screenshots)**: slots independentes (`Tela 1` a `Tela 4`) armazenados na tabela `jogos_imagens`, permitindo envio, substituição individual ou remoção na edição.
+- **Link de Gameplay no YouTube**: validação de URLs (`youtube.com/watch?v=...`, `youtu.be/...`, `youtube.com/shorts/...`) e reprodução integrada (`youtube-nocookie.com/embed/...`) na página de detalhes do jogo (`acao=detalhes_jogo`).
+
+### 1.2 Perfis de Acesso Configuráveis, Clonagem e Cotas por Plano SaaS
+Cada loja já nasce com 4 categorias base de perfil (**ADM da Loja**, **Gerente da Loja**, **Vendedor da Loja** e **Cliente da Loja**) e pode **configurar item a item** o que cada perfil pode acessar, além de **criar novos perfis** ou **clonar perfis existentes** em 1 clique (`acao=admin_perfis`).
+
+| Tipo Base do Perfil | Plano **FREE** | Plano **PRO** | Plano **ENTERPRISE** |
+| :--- | :---: | :---: | :---: |
+| **ADM da Loja** (`admin`) | 1 usuário | 1 usuário | 1 usuário |
+| **Gerente da Loja** (`gerente`) | 1 usuário | 1 usuário | **Ilimitado** |
+| **Vendedor da Loja** (`vendedor`) | 1 usuário | **4 usuários** | **Ilimitado** |
+| **Cliente da Loja** (`cliente`) | **Ilimitado** | **Ilimitado** | **Ilimitado** |
+
+> Perfis personalizados ou clonados permanecem vinculados a uma categoria base (`tipo_base`) e compartilham a mesma cota do plano da loja (com bloqueio transacional `SELECT ... FOR UPDATE` para impedir extrapolação concorrente).
+
+#### Itens Configuráveis por Perfil (12 Permissões Granulares)
+- **Loja & Compras**: `catalogo.ver`, `carrinho.comprar`, `pedidos.meus`
+- **Catálogo & Estoque**: `painel.acessar`, `jogos.cadastrar`, `estoque.ajustar`, `jogos.excluir`, `cadastros.gerenciar`
+- **Vendas & Pedidos da Loja**: `pedidos_loja.ver`, `pedidos_loja.gerenciar` (com estorno automático de estoque ao cancelar pedido)
+- **Equipe & Perfis**: `usuarios.gerenciar`, `perfis.gerenciar`
+
+### 1.3 Sessão Única Anti-Login Simultâneo e Expiração ao Fechar o Navegador
+- **Derrubada automática de login simultâneo (qualquer plano)**: a cada novo login, o sistema gera um novo `sessao_token_ativo` criptográfico e grava o `ultimo_login_ip` no banco. Caso exista outra sessão aberta com o mesmo login em outro local/dispositivo, ela é imediatamente encerrada na próxima requisição e redirecionada para a tela de login exibindo a mensagem com o **IP de onde o novo login foi realizado**.
+- **Encerramento ao fechar o navegador**: utiliza cookies estritos de sessão (`session.cookie_lifetime = 0`, `HttpOnly`, `SameSite=Lax`), cabeçalhos HTTP `Cache-Control: no-store` em todas as telas autenticadas e verificação complementar via `sessionStorage` + `BroadcastChannel` (garantindo novo login obrigatório ao fechar e reabrir o navegador mesmo quando a opção *"Continuar de onde parei"* estiver ativada no navegador, sem afetar o uso normal de múltiplas abas abertas).
 
 ---
 
@@ -25,159 +42,110 @@ Cada loja (*tenant*) opera de forma isolada dentro da mesma base de dados (**Sha
 ```text
 lojajogos/
 ├── classes/
-│   ├── Carrinho.php      # Carrinho isolado por loja_id com trava de limite de estoque
+│   ├── Carrinho.php      # Carrinho isolado por loja_id com trava de estoque
 │   ├── Categoria.php     # CRUD de categorias isolado por loja_id
 │   ├── Fabricante.php    # Listagem e cadastro de fabricantes da rede SaaS
-│   ├── Jogo.php          # Catálogo, filtros e CRUD transacional com plataformas (N:N)
-│   ├── Loja.php          # Gestão de tenants, métricas do painel e onboarding SaaS transacional
-│   ├── Pedido.php        # Checkout transacional do carrinho (FOR UPDATE), baixa de estoque e histórico
+│   ├── Jogo.php          # Catálogo, capa, 4 telas (jogos_imagens), YouTube e CRUD transacional
+│   ├── Loja.php          # Gestão de tenants, troca de plano com validação de cota e onboarding SaaS
+│   ├── Pedido.php        # Checkout transacional (FOR UPDATE), itens_pedido e gestão de status/estorno
+│   ├── PerfilAcesso.php  # RBAC configurável, clonagem de perfis e verificação de cotas por plano
 │   ├── Plataforma.php    # Listagem e cadastro de plataformas da rede SaaS
-│   └── Usuario.php       # Registro validado e autenticação Bcrypt por loja_id
+│   ├── UploadImagem.php  # Validação MIME/dimensões e armazenamento seguro em public/uploads/jogos
+│   └── Usuario.php       # Cadastro com trava de cota do plano e login com token único + IP
 ├── config/
 │   ├── Database.php      # Conexão PDO utf8mb4 com suporte a variáveis de ambiente
-│   └── Security.php      # Sessão HttpOnly/SameSite, CSRF, Flash Messages, Guards e escape XSS
+│   └── Security.php      # Sessão sem persistência pós-fechamento, CSRF, sessão única e guards RBAC
 ├── public/
-│   └── css/
-│       └── style.css     # Tema responsivo da plataforma SaaS e painel administrativo
+│   ├── css/style.css     # Tema responsivo da loja, galeria de mídia e painel de gestão
+│   ├── img/              # Capas e telas SVG leves dos jogos de demonstração
+│   └── uploads/          # Diretório protegido por .htaccess para imagens enviadas pelos lojistas
 ├── views/
 │   ├── admin/
-│   │   ├── cadastros.php # Gestão de categorias da loja, fabricantes e plataformas
-│   │   ├── jogo_form.php # Formulário de criação e edição de jogos + plataformas
-│   │   └── painel.php    # Dashboard do lojista (KPIs, catálogo e pedidos da loja)
+│   │   ├── _subnav.php     # Submenu dinâmico do painel conforme permissões ativas do perfil
+│   │   ├── cadastros.php   # Gestão de categorias da loja, fabricantes e plataformas
+│   │   ├── jogo_form.php   # Cadastro/edição de jogo com upload de capa, 4 telas e link YouTube
+│   │   ├── painel.php      # Dashboard da loja, ajuste rápido de estoque/preço e gestão de pedidos
+│   │   ├── perfil_form.php # Criação, edição granular de itens e clonagem editável de perfis
+│   │   ├── perfis.php      # Listagem e clonagem em 1 clique de perfis de acesso da loja
+│   │   └── usuarios.php    # Gestão de usuários da loja, cotas do plano SaaS e status de sessão/IP
 │   ├── partials/
-│   │   ├── footer.php    # Rodapé padrão
-│   │   └── header.php    # Cabeçalho, barra de navegação contextual e mensagens flash
-│   ├── cadastro.php      # Auto-cadastro de clientes por loja
-│   ├── carrinho.php      # Gestão do carrinho via POST + botão Finalizar Compra
-│   ├── lista_jogos.php   # Catálogo da loja com busca por título e filtro por categoria
-│   ├── login.php         # Login com seletor de loja (tenant)
-│   ├── lojas.php         # Vitrine pública das lojas ativas na plataforma SaaS
-│   ├── nova_loja.php     # Onboarding SaaS: cria nova loja + categorias iniciais + usuário Admin
-│   └── pedidos.php       # Histórico detalhado de pedidos e itens comprados pelo cliente
-├── index.php             # Front Controller com rotas públicas, de cliente e administrativas
-├── setup.sql             # Script idempotente de criação do banco, usuário, tabelas e seeds
-└── README.md             # Documentação oficial e registro contínuo de alterações
+│   │   ├── footer.php      # Rodapé padrão
+│   │   └── header.php      # Cabeçalho contextual por permissão + guarda de fechamento do navegador
+│   ├── cadastro.php        # Auto-cadastro de clientes por loja
+│   ├── carrinho.php        # Gestão do carrinho via POST + botão Finalizar Compra
+│   ├── detalhes_jogo.php   # Galeria interativa (capa + 4 telas) + player YouTube de gameplay
+│   ├── lista_jogos.php     # Catálogo com miniaturas, indicadores de mídia, busca e filtros
+│   ├── login.php           # Login com seletor de loja e alertas de sessão derrubada por IP
+│   ├── lojas.php           # Vitrine pública das lojas ativas na plataforma SaaS
+│   ├── nova_loja.php       # Onboarding SaaS: cria nova loja + 4 perfis padrão + categorias + ADM
+│   └── pedidos.php         # Histórico detalhado de pedidos e itens comprados pelo cliente
+├── index.php               # Front Controller governado pelas permissões configuráveis
+├── setup.sql               # Script idempotente completo (DDL + Seeds para planos Free, Pro e Enterprise)
+└── README.md               # Documentação oficial e registro contínuo de alterações
 ```
 
 ---
 
-## 3. Instalação e Configuração do Banco de Dados
+## 3. Instalação e Atualização do Banco de Dados
 
-### Pré-requisitos
-- PHP 8.1+ com extensão `pdo_mysql` habilitada (testado em PHP 8.5)
-- MySQL 8.0+ / 8.4+ ou MariaDB 10.6+
-- Servidor Web Apache/Nginx apontando para `/var/www/html/lojajogos` (ou servidor embutido do PHP)
-
-### Passo 1 — Criar e popular o banco MySQL
-Execute o script idempotente `setup.sql` com privilégios administrativos do MySQL:
+Para uma instalação limpa em um novo ambiente MySQL 8+ / MariaDB:
 
 ```bash
 sudo mysql < /var/www/html/lojajogos/setup.sql
 ```
 
-> Caso já tenha criado uma versão anterior do banco sem as colunas multi-tenant (`loja_id`) e deseje recriar do zero em ambiente de desenvolvimento:
-> ```bash
-> sudo mysql -e "DROP DATABASE IF EXISTS lojajogos;" && sudo mysql < /var/www/html/lojajogos/setup.sql
-> ```
+*(Caso precise recriar o banco completamente do zero em desenvolvimento: `sudo mysql -e "DROP DATABASE IF EXISTS lojajogos;" && sudo mysql < /var/www/html/lojajogos/setup.sql`.)*
 
-O script cria automaticamente:
-- O banco `lojajogos` (`utf8mb4_unicode_ci`)
-- O usuário local `loja_user`@`localhost` (senha padrão: `SenhaForte123!`)
-- Todas as 10 tabelas com `ENGINE=InnoDB`, chaves estrangeiras e `CHECK` constraints
-- **2 lojas SaaS pré-configuradas** com catálogos, preços e estoques próprios (incluindo 1 título esgotado para teste de bloqueio de estoque)
-
-### Passo 2 — Variáveis de Ambiente (Opcional)
-`config/Database.php` e `index.php` funcionam imediatamente com os valores locais do `setup.sql`, mas aceitam sobrescrita via ambiente:
-
-| Variável | Padrão Local | Descrição |
-| :--- | :--- | :--- |
-| `APP_ENV` | `development` | Define `production` para ocultar `display_errors` na tela |
-| `DB_HOST` | `localhost` | Host do servidor MySQL |
-| `DB_NAME` | `lojajogos` | Nome do banco de dados |
-| `DB_USER` | `loja_user` | Usuário de conexão |
-| `DB_PASS` | `SenhaForte123!` | Senha do banco de dados |
-
-### Passo 3 — Acessar a Aplicação
-- Via Apache local: `http://localhost/lojajogos/`
-- Ou via servidor embutido do PHP:
-  ```bash
-  php -S localhost:8080 -t /var/www/html/lojajogos
-  ```
+> **Compatibilidade Apache / AppArmor (`pcre.jit`)**: O bootstrap (`index.php` e `config/Security.php`) define automaticamente `ini_set('pcre.jit', '0')`, evitando o aviso `Allocation of JIT memory failed` quando o Apache roda sob políticas restritivas de memória executável no Linux.
 
 ---
 
 ## 4. Contas de Demonstração (Seeds Multi-Tenant)
 
-| Loja (Tenant) | Slug | Perfil | E-mail | Senha |
-| :--- | :--- | :--- | :--- | :--- |
-| **Pixel Vault Games** | `pixel-vault` | Admin (Lojista) | `admin@lojajogos.local` | `SenhaSegura123` |
-| **Pixel Vault Games** | `pixel-vault` | Cliente | `cliente@lojajogos.local` | `Cliente123!` |
-| **Nintendo & Indie Arena** | `nintendo-indie-arena` | Admin (Lojista) | `admin@arena.local` | `SenhaSegura123` |
-| **Nintendo & Indie Arena** | `nintendo-indie-arena` | Cliente | `cliente@arena.local` | `Cliente123!` |
-
-Além das duas lojas acima, qualquer visitante pode acessar **`+ Criar Minha Loja`** (`index.php?acao=nova_loja`) para criar um novo tenant SaaS instantaneamente.
-
----
-
-## 5. Práticas de Segurança e Concorrência Implementadas
-
-1. **Prevenção contra SQL Injection**: PDO com `ATTR_EMULATE_PREPARES => false` e *Prepared Statements* em 100% das consultas.
-2. **Isolamento Multi-Tenant anti-IDOR**: todas as leituras e escritas validam `loja_id` da sessão ativa contra o registro alvo (impedindo que um usuário da Loja A manipule produtos, categorias ou carrinhos da Loja B).
-3. **Senhas Seguras**: `password_hash(..., PASSWORD_DEFAULT)` e `password_verify()`, sem `strip_tags()` ou `trim()` destrutivos na senha.
-4. **Proteção de Sessão**: cookies `HttpOnly` + `SameSite=Lax`, `session_regenerate_id(true)` no login (prevenindo *Session Fixation*) e limpeza completa de cookie no logout.
-5. **Proteção CSRF e Verbos HTTP**: todas as ações que alteram estado (login, cadastro, onboarding de loja, adicionar/alterar/remover do carrinho, finalizar compra, logout e CRUD admin) exigem método `POST` com validação de token CSRF (`hash_equals`).
-6. **Prevenção contra XSS**: escape centralizado via `Security::e()` (`htmlspecialchars` com `ENT_QUOTES` e `UTF-8`) em todas as views.
-7. **Controle Transacional e Concorrência de Estoque**: `Pedido::finalizarCarrinho()` utiliza transações ACID (`beginTransaction` / `commit` / `rollBack`) e `SELECT ... FOR UPDATE` ordenado por `jogo_id ASC` (evitando *race conditions* de estoque negativo e *deadlocks*).
+| Loja (Tenant) | Plano | Perfil Inicial | E-mail | Senha |
+| :--- | :---: | :--- | :--- | :--- |
+| **Pixel Vault Games** (`pixel-vault`) | **PRO** | ADM da Loja | `admin@lojajogos.local` | `SenhaSegura123` |
+| **Pixel Vault Games** (`pixel-vault`) | **PRO** | Gerente da Loja | `gerente@lojajogos.local` | `Cliente123!` |
+| **Pixel Vault Games** (`pixel-vault`) | **PRO** | Vendedor da Loja | `vendedor@lojajogos.local` | `Cliente123!` |
+| **Pixel Vault Games** (`pixel-vault`) | **PRO** | Cliente da Loja | `cliente@lojajogos.local` | `Cliente123!` |
+| **Nintendo & Indie Arena** (`nintendo-indie-arena`) | **ENTERPRISE** | ADM da Loja | `admin@arena.local` | `SenhaSegura123` |
+| **Nintendo & Indie Arena** (`nintendo-indie-arena`) | **ENTERPRISE** | Cliente da Loja | `cliente@arena.local` | `Cliente123!` |
+| **Retro Arcade Pocket** (`retro-arcade`) | **FREE** | ADM da Loja | `admin@retro.local` | `SenhaSegura123` |
 
 ---
 
-## 6. Mapa de Rotas (`index.php?acao=...`)
+## 5. Mapa de Rotas (`index.php?acao=...`)
 
-### Rotas Públicas e SaaS
-- `lojas` (`GET`): vitrine de todas as lojas ativas na plataforma.
-- `nova_loja` (`GET`) / `criar_loja` (`POST`): onboarding transacional de nova loja SaaS + conta Admin.
-- `login` (`GET`) / `logar` (`POST`): autenticação em uma loja específica.
-- `cadastro` (`GET`) / `registrar` (`POST`): cadastro de cliente vinculado a uma loja.
-- `logout` (`POST`): encerramento seguro da sessão.
-
-### Rotas do Cliente Autenticado
-- `listar` (`GET`): catálogo da loja atual com busca e filtro por categoria.
-- `ver_carrinho` (`GET`): exibição do carrinho e subtotal/total.
-- `add_carrinho` (`POST`): adição ao carrinho respeitando o estoque disponível.
-- `atualizar_carrinho` (`POST`): incremento/decremento de quantidade no carrinho.
-- `remover_carrinho` (`POST`) / `limpar_carrinho` (`POST`): remoção de item ou limpeza do carrinho.
-- `finalizar_compra` (`POST`): checkout transacional gerando `pedidos` + `itens_pedido` e baixando estoque.
-- `meus_pedidos` (`GET`): histórico de compras do cliente com itens e preços históricos.
-
-### Rotas Administrativas do Lojista (`papel === 'admin'`)
-- `admin` (`GET`): dashboard com indicadores financeiros/estoque, catálogo e pedidos recebidos pela loja.
-- `admin_jogo_form` (`GET`) / `admin_salvar_jogo` (`POST`) / `admin_excluir_jogo` (`POST`): CRUD de jogos e vínculo N:N com plataformas.
-- `admin_cadastros` (`GET`): tela unificada de cadastros auxiliares.
-- `admin_salvar_categoria` (`POST`) / `admin_excluir_categoria` (`POST`): gestão de categorias da loja.
-- `admin_salvar_fabricante` (`POST`) / `admin_salvar_plataforma` (`POST`): cadastro de fabricantes e plataformas na rede SaaS.
+- **Públicas / SaaS**: `lojas`, `nova_loja`, `criar_loja` (`POST`), `login`, `logar` (`POST`), `cadastro`, `registrar` (`POST`), `logout` (`POST`/`GET`).
+- **Catálogo & Compras**: `listar`, `detalhes_jogo`, `ver_carrinho`, `add_carrinho` (`POST`), `atualizar_carrinho` (`POST`), `remover_carrinho` (`POST`), `limpar_carrinho` (`POST`), `finalizar_compra` (`POST`), `meus_pedidos`.
+- **Gestão de Catálogo & Pedidos**: `admin`, `admin_jogo_form`, `admin_salvar_jogo` (`POST` multipart), `admin_ajustar_estoque` (`POST`), `admin_excluir_jogo` (`POST`), `admin_status_pedido` (`POST`), `admin_cadastros`, `admin_salvar_categoria` (`POST`), `admin_excluir_categoria` (`POST`), `admin_salvar_fabricante` (`POST`), `admin_salvar_plataforma` (`POST`).
+- **Gestão de Usuários, Planos e Perfis RBAC**: `admin_usuarios`, `admin_salvar_usuario` (`POST`), `admin_atualizar_usuario` (`POST`), `admin_excluir_usuario` (`POST`), `admin_alterar_plano` (`POST`), `admin_perfis`, `admin_perfil_form`, `admin_salvar_perfil` (`POST`), `admin_clonar_perfil` (`POST`), `admin_excluir_perfil` (`POST`).
 
 ---
 
-## 7. Histórico de Alterações e Processo de Evolução
+## 6. Histórico de Alterações e Processo de Evolução
 
-> *Esta seção documenta todas as análises e alterações estruturais realizadas no projeto e deve ser atualizada a cada nova modificação.*
+> *Esta seção documenta todas as análises e alterações estruturais realizadas no projeto e é atualizada a cada nova modificação.*
 
-### [2026-12-26] — Auditoria Completa, Modelagem Multi-Tenant SaaS e Fechamento dos Fluxos de Loja e Admin
-1. **Banco de Dados (`setup.sql`)**:
-   - Convertido para script 100% idempotente (`IF NOT EXISTS`, `INSERT IGNORE`) com `ENGINE=InnoDB` explícito e `CHECK` constraints (`preco >= 0`, `estoque >= 0`, `quantidade > 0`, `total >= 0`).
-   - Criada a tabela `lojas` (tenants) e adicionado isolamento por `loja_id` nas tabelas `categorias`, `jogos`, `usuarios`, `carrinho` e `pedidos`.
-   - Criada a tabela `itens_pedido` (ausente anteriormente) para registrar os jogos, quantidades e `preco_unitario` histórico de cada pedido, além da coluna `status` em `pedidos`.
-   - Corrigida a FK de `jogos_plataforma.jogo_id` para `ON DELETE CASCADE` (permitindo exclusão de jogos sem histórico de vendas).
-   - Adicionados seeds completos para **2 lojas independentes** (*Pixel Vault Games* e *Nintendo & Indie Arena*), plataformas, fabricantes, categorias por loja, jogos com estoque positivo (mais 1 item esgotado para testes) e usuários `admin` e `cliente` com hashes Bcrypt válidos.
-2. **Configuração e Segurança (`config/Database.php`, `config/Security.php`)**:
-   - Adicionado suporte a variáveis de ambiente em `Database.php` e código HTTP 500 em falhas de conexão.
-   - Criada a classe `Security` centralizando sessão segura (`HttpOnly`, `SameSite=Lax`), tokens CSRF, mensagens flash, guards de rota (`exigirLogin`, `exigirAdmin`) e escape anti-XSS (`Security::e`).
-3. **Camada de Domínio (`classes/`)**:
-   - Criadas as classes `Loja.php` (incluindo onboarding transacional de novas lojas SaaS), `Fabricante.php` e `Plataforma.php`.
-   - Atualizadas `Usuario.php`, `Categoria.php`, `Jogo.php`, `Carrinho.php` e `Pedido.php` para operar com isolamento estrito por `loja_id` e tipagem compatível com PHP 8.5.
-   - Corrigidos bugs anteriores: `$usuario->email` não preenchido no login, `$_SESSION['usuario_papel']` ausente na sessão, falta de validação de jogo inexistente e `inTransaction()` antes de `rollBack()` em `Pedido.php`, e falta de verificação de estoque ao adicionar itens ao carrinho.
-   - Implementado `Pedido::finalizarCarrinho()` integrando `carrinho` &rarr; `pedidos` &rarr; `itens_pedido` &rarr; baixa de `estoque` com `SELECT ... FOR UPDATE` ordenado por `jogo_id`.
-4. **Roteamento, Views e Painel Administrativo (`index.php`, `views/`, `public/css/style.css`)**:
-   - Refatorado `index.php` com suporte a todas as rotas de vitrine SaaS, onboarding, autenticação, compras e painel do lojista.
-   - Corrigidos problemas de HTML/segurança nas views originais (`lista_jogos.php` sem estrutura HTML completa e sem `htmlspecialchars` em categoria/fabricante, erro de login impresso antes do `<!DOCTYPE html>`, `colspan='4'` em tabela de 5 colunas em `carrinho.php`, remoção de itens via `GET` convertida para `POST` com CSRF).
-   - Criados layout compartilhado (`header.php` / `footer.php`), tema CSS (`public/css/style.css`), telas `lojas.php`, `nova_loja.php`, `cadastro.php`, `pedidos.php` e o painel administrativo completo (`views/admin/painel.php`, `jogo_form.php`, `cadastros.php`).
+### [2026-12-26 — Correção PCRE JIT no Apache] — Compatibilidade com restrição de memória executável do Apache/AppArmor
+1. **Inicialização (`index.php`, `config/Security.php`)**: adicionado `ini_set('pcre.jit', '0')` no bootstrap para impedir o warning `preg_match(): Allocation of JIT memory failed` em ambientes Linux/Apache com proteção contra memória gravável e executável (`W^X` / AppArmor).
+2. **Extração de ID do YouTube (`classes/Jogo.php`)**: substituída a expressão regular de `Jogo::extrairYoutubeId()` por parsing nativo com `parse_url()`, `parse_str()` e `strspn()`.
+3. **Independência da extensão `mbstring` (`classes/Loja.php`, `classes/PerfilAcesso.php`)**: adicionado mapeamento completo de acentos maiúsculos/minúsculos e fallback nativo para `substr()`, garantindo funcionamento mesmo em ambientes PHP sem `ext-mbstring` habilitada.
+
+### [2026-12-26 — Fase 2] — Mídias de Jogos (Capa + 4 Telas + YouTube), RBAC Configurável com Clonagem, Cotas por Plano e Sessão Única
+1. **Mídias e Gameplay no Cadastro de Jogos (`setup.sql`, `classes/UploadImagem.php`, `classes/Jogo.php`, `views/admin/jogo_form.php`, `views/detalhes_jogo.php`)**:
+   - Adicionada a coluna `youtube_url` em `jogos` e criada a tabela `jogos_imagens` (`ordem` de `1` a `4` com `CHECK (ordem BETWEEN 1 AND 4)` e `UNIQUE (jogo_id, ordem)`).
+   - Criada a classe `UploadImagem` com validação real de MIME (`finfo`), dimensões (`getimagesize`), limite de 2 MB, nomes criptográficos aleatórios em `public/uploads/jogos/` e bloqueio de execução de scripts via `.htaccess`.
+   - Criada a página `views/detalhes_jogo.php` com galeria interativa (capa principal + até 4 telas do game) e player embarcado de gameplay do YouTube (`youtube-nocookie.com`).
+2. **Perfis de Acesso Configuráveis, Clonagem e Limites de Usuários por Plano (`classes/PerfilAcesso.php`, `views/admin/perfis.php`, `views/admin/perfil_form.php`, `views/admin/usuarios.php`)**:
+   - Criadas as tabelas `perfis_acesso` e `perfil_permissoes` com 12 permissões granulares sincronizadas em tempo real a cada requisição.
+   - Implementados os 4 tipos base (`ADM da Loja`, `Gerente da Loja`, `Vendedor da Loja` e `Cliente da Loja`) com validação transacional (`FOR UPDATE`) das cotas por plano: **Free** (1 por perfil de equipe, clientes ilimitados), **Pro** (1 ADM, 1 Gerente, 4 Vendedores, clientes ilimitados) e **Enterprise** (1 ADM, Gerentes, Vendedores e Clientes ilimitados).
+   - Criadas as interfaces para ativar/desativar itens de acesso por perfil, criar novos perfis personalizados e clonar perfis existentes em 1 clique ou editando antes de salvar.
+3. **Bloqueio de Login Simultâneo com Exibição de IP e Expiração ao Fechar o Navegador (`config/Security.php`, `classes/Usuario.php`, `views/partials/header.php`)**:
+   - Adicionadas as colunas `sessao_token_ativo`, `ultimo_login_ip` e `ultimo_login_em` em `usuarios`. Ao efetuar login em outro local, o token anterior é invalidado e a sessão derrubada recebe alerta informando o IP do novo acesso.
+   - Configurados cookies de sessão sem persistência (`lifetime = 0`, `HttpOnly`, `SameSite=Lax`), cabeçalhos `Cache-Control: no-store` e guarda `sessionStorage` + `BroadcastChannel` para exigir novo login sempre que o navegador for encerrado e reaberto.
+
+### [2026-12-26 — Fase 1] — Auditoria Completa, Modelagem Multi-Tenant SaaS e Fechamento dos Fluxos de Loja e Admin
+1. **Banco de Dados (`setup.sql`)**: conversão para script idempotente Multi-Tenant (`lojas`, isolamento por `loja_id`, criação de `itens_pedido` e seeds iniciais).
+2. **Camada de Domínio e Segurança (`config/`, `classes/`)**: criação de `Security.php`, `Loja.php`, `Fabricante.php`, `Plataforma.php`, proteção CSRF, correções em `Usuario.php`, `Carrinho.php` e checkout transacional completo em `Pedido.php`.
+3. **Views e Painel (`index.php`, `views/`, `public/css/style.css`)**: criação da vitrine SaaS, onboarding de lojas, cadastro de clientes, carrinho via `POST`, histórico de pedidos e painel inicial do lojista.

@@ -1,17 +1,18 @@
 <?php
 $titulo_pagina = 'Catálogo de Jogos';
 require_once __DIR__ . '/partials/header.php';
+$podeComprar = Security::temPermissao('carrinho.comprar');
 ?>
 
 <div class="section-header">
     <div>
         <h2>Catálogo — <?= Security::e($_SESSION['loja_nome'] ?? 'Loja') ?></h2>
         <p style="color: var(--text-muted); margin: 0.25rem 0 0;">
-            Explore os títulos disponíveis nesta loja e adicione ao seu carrinho.
+            Clique em um título para ver as telas do jogo e assistir ao vídeo de gameplay.
         </p>
     </div>
 
-    <?php if (($_SESSION['usuario_papel'] ?? '') === 'admin'): ?>
+    <?php if (Security::temPermissao('jogos.cadastrar')): ?>
         <a class="btn btn-sm" href="index.php?acao=admin_jogo_form">+ Cadastrar Jogo</a>
     <?php endif; ?>
 </div>
@@ -49,11 +50,30 @@ require_once __DIR__ . '/partials/header.php';
 <?php if (!empty($lista_jogo) && is_array($lista_jogo)): ?>
     <div class="grid">
         <?php foreach ($lista_jogo as $jogo): ?>
-            <?php $estoque = (int)$jogo['estoque']; ?>
+            <?php
+            $estoque = (int)$jogo['estoque'];
+            $qtdTelas = (int)($jogo['total_telas'] ?? 0);
+            $temYoutube = !empty($jogo['youtube_id']);
+            ?>
             <div class="card game-card">
                 <div>
+                    <a href="index.php?acao=detalhes_jogo&id=<?= (int)$jogo['id'] ?>" style="display:block; text-decoration:none;">
+                        <div class="game-cover-wrap">
+                            <?php if (!empty($jogo['imagem_url'])): ?>
+                                <img src="<?= Security::e($jogo['imagem_url']) ?>"
+                                     alt="Capa de <?= Security::e($jogo['titulo']) ?>">
+                            <?php else: ?>
+                                <span style="color: var(--text-muted); font-size:0.85rem;">Sem imagem de capa</span>
+                            <?php endif; ?>
+                        </div>
+                    </a>
+
                     <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:0.5rem;">
-                        <h3 class="game-title"><?= Security::e($jogo['titulo']) ?></h3>
+                        <h3 class="game-title">
+                            <a href="index.php?acao=detalhes_jogo&id=<?= (int)$jogo['id'] ?>" style="color:var(--text);">
+                                <?= Security::e($jogo['titulo']) ?>
+                            </a>
+                        </h3>
                         <?php if ($estoque > 0): ?>
                             <span class="badge badge-success"><?= $estoque ?> em estoque</span>
                         <?php else: ?>
@@ -65,13 +85,19 @@ require_once __DIR__ . '/partials/header.php';
                         <?= Security::e($jogo['categoria']) ?> &bull; <?= Security::e($jogo['fabricante']) ?>
                     </div>
 
-                    <?php if (!empty($jogo['plataformas'])): ?>
-                        <div class="platforms-list">
+                    <div class="platforms-list">
+                        <?php if ($temYoutube): ?>
+                            <span class="badge badge-danger">▶ Gameplay YouTube</span>
+                        <?php endif; ?>
+                        <?php if ($qtdTelas > 0): ?>
+                            <span class="badge badge-primary">🖼 <?= $qtdTelas ?> tela(s)</span>
+                        <?php endif; ?>
+                        <?php if (!empty($jogo['plataformas'])): ?>
                             <?php foreach (explode(', ', (string)$jogo['plataformas']) as $plat): ?>
                                 <span class="badge"><?= Security::e($plat) ?></span>
                             <?php endforeach; ?>
-                        </div>
-                    <?php endif; ?>
+                        <?php endif; ?>
+                    </div>
 
                     <?php if (!empty($jogo['descricao'])): ?>
                         <p class="game-desc"><?= Security::e($jogo['descricao']) ?></p>
@@ -83,13 +109,22 @@ require_once __DIR__ . '/partials/header.php';
                         R$ <?= number_format((float)$jogo['preco'], 2, ',', '.') ?>
                     </div>
 
-                    <form action="index.php?acao=add_carrinho" method="POST">
-                        <?= Security::campoCsrf() ?>
-                        <input type="hidden" name="jogo_id" value="<?= (int)$jogo['id'] ?>">
-                        <button type="submit" class="btn btn-block" <?= $estoque <= 0 ? 'disabled' : '' ?>>
-                            <?= $estoque > 0 ? 'Adicionar ao Carrinho' : 'Indisponível' ?>
-                        </button>
-                    </form>
+                    <div style="display:flex; gap:0.5rem;">
+                        <a class="btn btn-secondary" style="flex:1;"
+                           href="index.php?acao=detalhes_jogo&id=<?= (int)$jogo['id'] ?>">
+                            Detalhes / Gameplay
+                        </a>
+
+                        <?php if ($podeComprar): ?>
+                            <form style="flex:1;" action="index.php?acao=add_carrinho" method="POST">
+                                <?= Security::campoCsrf() ?>
+                                <input type="hidden" name="jogo_id" value="<?= (int)$jogo['id'] ?>">
+                                <button type="submit" class="btn btn-block" <?= $estoque <= 0 ? 'disabled' : '' ?>>
+                                    <?= $estoque > 0 ? 'Comprar' : 'Esgotado' ?>
+                                </button>
+                            </form>
+                        <?php endif; ?>
+                    </div>
                 </div>
             </div>
         <?php endforeach; ?>

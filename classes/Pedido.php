@@ -12,7 +12,6 @@ class Pedido {
         try {
             $this->conn->beginTransaction();
 
-            // Ordena por jogo_id ASC para adquirir locks sempre na mesma ordem e evitar deadlocks concorrentes
             $stmtCarrinho = $this->conn->prepare(
                 "SELECT jogo_id, quantidade
                  FROM carrinho
@@ -73,7 +72,6 @@ class Pedido {
                 ];
             }
 
-            // 1. Cria o cabeçalho do pedido financeiro vinculado à loja
             $stmtPedido = $this->conn->prepare(
                 "INSERT INTO pedidos (loja_id, usuario_id, total, status)
                  VALUES (:loja_id, :usuario_id, :total, 'pago')"
@@ -85,7 +83,6 @@ class Pedido {
             ]);
             $pedidoId = (int)$this->conn->lastInsertId();
 
-            // 2. Deduz o estoque e registra cada item em itens_pedido preservando o preço histórico
             $stmtBaixa = $this->conn->prepare(
                 "UPDATE jogos SET estoque = estoque - :qtd WHERE id = :jogo_id AND loja_id = :loja_id"
             );
@@ -108,7 +105,6 @@ class Pedido {
                 ]);
             }
 
-            // 3. Esvazia o carrinho do usuário na loja após confirmar o pedido
             $stmtLimpar = $this->conn->prepare(
                 "DELETE FROM carrinho WHERE loja_id = :loja_id AND usuario_id = :usuario_id"
             );
@@ -136,7 +132,94 @@ class Pedido {
         }
     }
 
-    // Compra direta de 1 item isolado (preservado e atualizado para multi-tenant e itens_pedido)
+    // Atualiza o status de um pedido da loja (estornando estoque automaticamente em caso de cancelamento)
+    public function atualizarStatus(int $loja_id, int $pedido_id, string $novo_status): array {
+        if (!in_array($novo_status, ['pendente', 'pago', 'cancelado'], true)) {
+            return ['sucesso' => false, 'mensagem' => 'Status de pedido inválido.'];
+        }
+
+        try {
+            $this->conn->beginTransaction();
+
+            $stmtPed = $this->conn->prepare(
+                "SELECT id, status FROM pedidos WHERE id = :id AND loja_id = :loja_id FOR UPDATE"
+            );
+            $stmtPed->execute([':id' => $pedido_id, ':loja_id' => $loja_id]);
+            $pedido = $stmtPed->fetch(PDO::FETCH_ASSOC);
+
+            if (!$pedido) {
+                $this->conn->rollBack();
+                return ['sucesso' => false, 'mensagem' => 'Pedido não encontrado nesta loja.'];
+            }
+
+            $statusAnterior = $pedido['status'];
+            if ($statusAnterior === $novo_status) {
+                $this->conn->rollBack();
+                return ['sucesso' => true, 'mensagem' => 'O pedido já está com este status.'];
+            }
+
+            $stmtItens = $this->conn->prepare(
+                "SELECT jogo_id, quantidade FROM itens_pedido WHERE pedido_id = :pedido_id ORDER BY jogo_id ASC"
+            );
+            $stmtItens->execute([':pedido_id' => $pedido_id]);
+            $itens = $stmtItens->fetchAll(PDO::FETCH_ASSOC) ?: [];
+
+            // Se estava ativo (pago/pendente) e foi cancelado -> devolve unidades ao estoque
+            if ($statusAnterior !== 'cancelado' && $novo_status === 'cancelado') {
+                $stmtEstorno = $this->conn->prepare(
+                    "UPDATE jogos SET estoque = estoque + :qtd WHERE id = :jogo_id AND loja_id = :loja_id"
+                );
+                foreach ($itens as $it) {
+                    $stmtEstorno->execute([
+                        ':qtd' => (int)$it['quantidade'],
+                        ':jogo_id' => (int)$it['jogo_id'],
+                        ':loja_id' => $loja_id,
+                    ]);
+                }
+            } elseif ($statusAnterior === 'cancelado' && $novo_status !== 'cancelado') {
+                // Se estava cancelado e voltou para ativo -> revalida e baixa o estoque novamente
+                $stmtLock = $this->conn->prepare(
+                    "SELECT titulo, estoque FROM jogos WHERE id = :jogo_id AND loja_id = :loja_id FOR UPDATE"
+                );
+                $stmtBaixa = $this->conn->prepare(
+                    "UPDATE jogos SET estoque = estoque - :qtd WHERE id = :jogo_id AND loja_id = :loja_id"
+                );
+                foreach ($itens as $it) {
+                    $stmtLock->execute([':jogo_id' => (int)$it['jogo_id'], ':loja_id' => $loja_id]);
+                    $jogo = $stmtLock->fetch(PDO::FETCH_ASSOC);
+                    if (!$jogo || (int)$jogo['estoque'] < (int)$it['quantidade']) {
+                        throw new RuntimeException(
+                            "Estoque insuficiente para reativar o pedido #{$pedido_id} ({$jogo['titulo']})."
+                        );
+                    }
+                    $stmtBaixa->execute([
+                        ':qtd' => (int)$it['quantidade'],
+                        ':jogo_id' => (int)$it['jogo_id'],
+                        ':loja_id' => $loja_id,
+                    ]);
+                }
+            }
+
+            $stmtUpd = $this->conn->prepare(
+                "UPDATE pedidos SET status = :status WHERE id = :id AND loja_id = :loja_id"
+            );
+            $stmtUpd->execute([
+                ':status' => $novo_status,
+                ':id' => $pedido_id,
+                ':loja_id' => $loja_id,
+            ]);
+
+            $this->conn->commit();
+            return ['sucesso' => true, 'mensagem' => "Status do Pedido #{$pedido_id} alterado para " . strtoupper($novo_status) . "."];
+        } catch (Throwable $e) {
+            if ($this->conn->inTransaction()) {
+                $this->conn->rollBack();
+            }
+            $msg = ($e instanceof RuntimeException) ? $e->getMessage() : 'Erro ao atualizar status do pedido.';
+            return ['sucesso' => false, 'mensagem' => $msg];
+        }
+    }
+
     public function finalizarCompraSimples(int $loja_id, int $usuario_id, int $jogo_id, int $quantidade_comprada): bool {
         if ($quantidade_comprada <= 0) {
             return false;
