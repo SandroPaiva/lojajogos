@@ -1,0 +1,32 @@
+# ============================================================================
+# .gitignore — SaaS Loja de Jogos
+# Mantém credenciais, segredos, uploads dinâmicos e arquivos locais apenas no servidor
+# ============================================================================
+
+# 1. Credenciais de banco de dados e variáveis de ambiente (SOMENTE NO SERVIDOR)
+config/Database.php
+config/*.local.php
+.env
+.env.*
+!.env.example
+
+# 2. Uploads enviados pelos lojistas/usuários (mantém apenas estrutura e .htaccess)
+public/uploads/jogos/*
+!public/uploads/jogos/.gitkeep
+!public/uploads/.htaccess
+
+# 3. Dumps, backups de banco e logs de erro/acesso
+*.log
+*.bak
+*.sql.gz
+*.sql.bak
+dump*.sql
+backup*.sql
+
+# 4. Arquivos temporários de sistema operacional e editores/IDEs
+.DS_Store
+Thumbs.db
+*~
+*.swp
+.vscode/
+.idea/

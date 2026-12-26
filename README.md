@@ -8,8 +8,9 @@ Cada loja (*tenant*) opera de forma isolada dentro da mesma base de dados (**Sha
 
 ## 1. Principais Recursos da Plataforma
 
-### 1.1 Cadastro Completo de Jogos com Mídias e Gameplay
-- **Imagem Principal do Jogo (Capa)**: envio seguro de arquivo (`JPG`, `PNG`, `WEBP`, `GIF` até 2 MB validado via `finfo` + `getimagesize()`) ou URL externa.
+### 1.1 Cadastro Completo de Jogos com Redimensionamento Automático de Imagens e Gameplay
+- **Imagem Principal do Jogo (Capa)**: envio seguro de arquivo (`JPG`, `PNG`, `WEBP`, `GIF` de até 32 MB, validado via `finfo` + `getimagesize()`) ou URL externa.
+- **Redimensionamento e Compressão Automática**: imagens enviadas com resolução ou tamanho acima do ideal são reduzidas proporcionalmente antes de concluir o salvamento (pré-otimização `<canvas>` no navegador + redimensionamento definitivo no servidor via GD/Pillow para até `1280×720` / `~450 KB` na capa e até `1600×900` / `~550 KB` nas telas, em formato `.webp` otimizado).
 - **Até 4 Imagens Opcionais com as Telas do Game (Screenshots)**: slots independentes (`Tela 1` a `Tela 4`) armazenados na tabela `jogos_imagens`, permitindo envio, substituição individual ou remoção na edição.
 - **Link de Gameplay no YouTube**: validação de URLs (`youtube.com/watch?v=...`, `youtu.be/...`, `youtube.com/shorts/...`) e reprodução integrada (`youtube-nocookie.com/embed/...`) na página de detalhes do jogo (`acao=detalhes_jogo`).
 
@@ -53,8 +54,10 @@ lojajogos/
 │   ├── UploadImagem.php  # Validação MIME/dimensões e armazenamento seguro em public/uploads/jogos
 │   └── Usuario.php       # Cadastro com trava de cota do plano e login com token único + IP
 ├── config/
-│   ├── Database.php      # Conexão PDO utf8mb4 com suporte a variáveis de ambiente
-│   └── Security.php      # Sessão sem persistência pós-fechamento, CSRF, sessão única e guards RBAC
+│   ├── .htaccess            # Bloqueia acesso HTTP externo à pasta de configuração
+│   ├── Database.example.php # Modelo versionado sem credenciais reais para novos servidores
+│   ├── Database.php         # Credenciais locais do servidor (ignorado pelo .gitignore)
+│   └── Security.php         # Sessão sem persistência pós-fechamento, CSRF, sessão única e guards RBAC
 ├── public/
 │   ├── css/style.css     # Tema responsivo da loja, galeria de mídia e painel de gestão
 │   ├── img/              # Capas e telas SVG leves dos jogos de demonstração
@@ -79,6 +82,8 @@ lojajogos/
 │   ├── lojas.php           # Vitrine pública das lojas ativas na plataforma SaaS
 │   ├── nova_loja.php       # Onboarding SaaS: cria nova loja + 4 perfis padrão + categorias + ADM
 │   └── pedidos.php         # Histórico detalhado de pedidos e itens comprados pelo cliente
+├── .gitignore              # Ignora config/Database.php, .env*, uploads dinâmicos, logs e dumps
+├── .htaccess               # Proteção HTTP contra acesso a pastas internas/SQL e limite de upload 32M
 ├── index.php               # Front Controller governado pelas permissões configuráveis
 ├── setup.sql               # Script idempotente completo (DDL + Seeds para planos Free, Pro e Enterprise)
 └── README.md               # Documentação oficial e registro contínuo de alterações
@@ -86,8 +91,18 @@ lojajogos/
 
 ---
 
-## 3. Instalação e Atualização do Banco de Dados
+## 3. Instalação, Credenciais Exclusivas do Servidor e Banco de Dados
 
+### 3.1 Configurar o arquivo de credenciais no servidor (`config/Database.php`)
+Por segurança, o arquivo `config/Database.php` **existe somente no servidor** e está bloqueado no `.gitignore` para não ser enviado ao GitHub. Ao implantar o sistema em um novo servidor:
+
+```bash
+cp /var/www/html/lojajogos/config/Database.example.php /var/www/html/lojajogos/config/Database.php
+```
+
+Em seguida, edite `config/Database.php` apenas no servidor informando o usuário e a senha do MySQL (ou defina as variáveis de ambiente `DB_HOST`, `DB_NAME`, `DB_USER`, `DB_PASS`). Caso o arquivo não exista no servidor, o `index.php` intercepta a inicialização com status HTTP `503` e instrui a criação a partir do modelo, sem expor caminhos internos.
+
+### 3.2 Criar ou atualizar o banco MySQL
 Para uma instalação limpa em um novo ambiente MySQL 8+ / MariaDB:
 
 ```bash
@@ -126,6 +141,14 @@ sudo mysql < /var/www/html/lojajogos/setup.sql
 ## 6. Histórico de Alterações e Processo de Evolução
 
 > *Esta seção documenta todas as análises e alterações estruturais realizadas no projeto e é atualizada a cada nova modificação.*
+
+### [2026-12-26 — Fase 3] — Redimensionamento Automático de Imagens Grandes, Proteção de Credenciais Exclusivas no Servidor e `.gitignore`
+1. **Redimensionamento e Compressão Automática de Imagens (`classes/UploadImagem.php`, `views/admin/jogo_form.php`, `.htaccess`)**:
+   - Ampliado o limite de recepção de upload para até **32 MB por arquivo** (`64 MB` por requisição) e implementado redimensionamento proporcional automático antes de concluir o salvamento: **Capa** reduzida para até `1280×720 px` (`<= 450 KB`) e **Telas** reduzidas para até `1600×900 px` (`<= 550 KB`) em `.webp` otimizado (suportando tanto extensão GD do PHP quanto Python 3 + Pillow instalado no servidor, além de pré-otimização `<canvas>` no navegador).
+2. **Proteção de Credenciais Somente no Servidor e Bloqueio HTTP (`.gitignore`, `config/Database.example.php`, `config/Database.php`, `index.php`, `.htaccess`)**:
+   - Criado o `.gitignore` excluindo `config/Database.php`, `config/*.local.php`, `.env*`, uploads dinâmicos (`public/uploads/jogos/*`), logs e dumps SQL do envio ao GitHub, e executado `git rm --cached` em `config/Database.php` e nos uploads já versionados anteriormente (preservando todos os arquivos físicos no servidor).
+   - Criado o modelo público `config/Database.example.php` sem segredos e adicionada verificação de segurança em `index.php` (HTTP 503 amigável quando `config/Database.php` ainda não foi configurado no servidor) + bloqueio de execução direta em `Database.php`.
+   - Adicionados arquivos `.htaccess` na raiz e em `config/`, `classes/` e `views/` bloqueando listagem de diretórios e qualquer tentativa de acesso HTTP externo direto a `config/Database.php`, `setup.sql`, `.git` e templates internos.
 
 ### [2026-12-26 — Correção PCRE JIT no Apache] — Compatibilidade com restrição de memória executável do Apache/AppArmor
 1. **Inicialização (`index.php`, `config/Security.php`)**: adicionado `ini_set('pcre.jit', '0')` no bootstrap para impedir o warning `preg_match(): Allocation of JIT memory failed` em ambientes Linux/Apache com proteção contra memória gravável e executável (`W^X` / AppArmor).

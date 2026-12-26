@@ -1,5 +1,7 @@
 <?php
 
+define('APP_INIT', true);
+
 // Desativa o compilador JIT do PCRE para compatibilidade com políticas de segurança do Apache/AppArmor (MemoryDenyWriteExecute)
 ini_set('pcre.jit', '0');
 
@@ -13,7 +15,22 @@ if ($appEnv !== 'production') {
     error_reporting(E_ALL & ~E_DEPRECATED);
 }
 
-require_once __DIR__ . '/config/Database.php';
+// Garante que o arquivo exclusivo do servidor com as credenciais do banco exista antes de inicializar o sistema
+$caminhoDatabaseConfig = __DIR__ . '/config/Database.php';
+if (!is_file($caminhoDatabaseConfig)) {
+    http_response_code(503);
+    exit(
+        '<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>Configuração Pendente</title></head>'
+        . '<body style="font-family:system-ui,sans-serif;background:#0f172a;color:#f1f5f9;padding:2rem;">'
+        . '<div style="max-width:640px;margin:2rem auto;background:#1e293b;border:1px solid #334155;border-radius:10px;padding:1.5rem;">'
+        . '<h2 style="margin-top:0;color:#fca5a5;">Configuração de Credenciais Ausente no Servidor</h2>'
+        . '<p>O arquivo <code>config/Database.php</code> não está presente neste servidor (ele é ignorado pelo Git por segurança).</p>'
+        . '<p>No servidor, copie o modelo <code>config/Database.example.php</code> para <code>config/Database.php</code> e informe as credenciais locais do MySQL.</p>'
+        . '</div></body></html>'
+    );
+}
+
+require_once $caminhoDatabaseConfig;
 require_once __DIR__ . '/config/Security.php';
 require_once __DIR__ . '/classes/PerfilAcesso.php';
 require_once __DIR__ . '/classes/Loja.php';

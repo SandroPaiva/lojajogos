@@ -1,0 +1,2 @@
+# Bloqueia acesso HTTP externo direto aos templates de views (devem passar pelo index.php)
+Require all denied

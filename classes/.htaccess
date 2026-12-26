@@ -1,0 +1,2 @@
+# Bloqueia acesso HTTP externo direto às classes de domínio
+Require all denied

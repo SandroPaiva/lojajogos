@@ -15,7 +15,7 @@ $telasSalvas = $jogo_edicao['telas'] ?? [];
 <?php require_once __DIR__ . '/_subnav.php'; ?>
 
 <div class="card" style="max-width: 920px;">
-    <form action="index.php?acao=admin_salvar_jogo" method="POST" enctype="multipart/form-data">
+    <form id="formJogo" action="index.php?acao=admin_salvar_jogo" method="POST" enctype="multipart/form-data">
         <?= Security::campoCsrf() ?>
         <?php if ($editando): ?>
             <input type="hidden" name="id" value="<?= (int)$jogo_edicao['id'] ?>">
@@ -89,7 +89,10 @@ $telasSalvas = $jogo_edicao['telas'] ?? [];
         </div>
 
         <hr style="border-color: var(--border); margin: 1.5rem 0;">
-        <h3 style="margin-top:0;">Mídias do Jogo (Imagem Principal, 4 Telas Opcionais e Gameplay YouTube)</h3>
+        <h3 style="margin-top:0;">Mídias do Jogo (Redimensionamento Automático + Gameplay YouTube)</h3>
+        <p style="font-size:0.86rem; color:var(--text-muted); margin-top:-0.4rem; margin-bottom:1rem;">
+            Imagens enviadas acima do tamanho ideal são reduzidas e otimizadas automaticamente antes de concluir o salvamento (Capa: até <code>1280×720</code> &bull; Telas: até <code>1600×900</code>).
+        </p>
 
         <!-- 1. IMAGEM PRINCIPAL DO JOGO -->
         <div class="slot-box" style="margin-bottom:1.15rem;">
@@ -110,10 +113,12 @@ $telasSalvas = $jogo_edicao['telas'] ?? [];
             <div class="form-row">
                 <div class="form-group" style="margin-bottom:0.4rem;">
                     <label for="imagem_capa" style="font-size:0.83rem; color:var(--text-muted);">
-                        Enviar arquivo de imagem (JPG, PNG, WEBP, GIF até 2 MB)
+                        Enviar arquivo de imagem (JPG, PNG, WEBP ou GIF — otimização automática)
                     </label>
-                    <input class="form-control" type="file" id="imagem_capa" name="imagem_capa"
+                    <input class="form-control input-imagem-otimizavel" type="file" id="imagem_capa" name="imagem_capa"
+                           data-max-w="1280" data-max-h="720" data-alvo-kb="450"
                            accept="image/jpeg,image/png,image/webp,image/gif">
+                    <small class="status-otimizacao" style="display:block; margin-top:0.3rem; color:#6ee7b7; font-size:0.8rem;"></small>
                 </div>
 
                 <div class="form-group" style="margin-bottom:0.4rem;">
@@ -149,8 +154,10 @@ $telasSalvas = $jogo_edicao['telas'] ?? [];
                         <?php endif; ?>
 
                         <div style="margin-bottom:0.45rem;">
-                            <input class="form-control" type="file" name="tela_arquivo_<?= $slot ?>"
+                            <input class="form-control input-imagem-otimizavel" type="file" name="tela_arquivo_<?= $slot ?>"
+                                   data-max-w="1600" data-max-h="900" data-alvo-kb="550"
                                    accept="image/jpeg,image/png,image/webp,image/gif">
+                            <small class="status-otimizacao" style="display:block; margin-top:0.25rem; color:#6ee7b7; font-size:0.78rem;"></small>
                         </div>
 
                         <input class="form-control" type="text" name="telas_url[<?= $slot ?>]"
@@ -173,12 +180,118 @@ $telasSalvas = $jogo_edicao['telas'] ?? [];
         </div>
 
         <div style="display:flex; gap:0.75rem; margin-top:1.25rem;">
-            <button type="submit" class="btn btn-success">
+            <button type="submit" id="btnSalvarJogo" class="btn btn-success">
                 <?= $editando ? 'Salvar Alterações' : 'Cadastrar Jogo' ?>
             </button>
             <a class="btn btn-secondary" href="index.php?acao=admin">Cancelar</a>
         </div>
     </form>
 </div>
+
+<script>
+/**
+ * Redimensiona e comprime automaticamente imagens grandes no navegador antes do upload
+ * (complementando o redimensionamento definitivo realizado no servidor em UploadImagem.php).
+ */
+(function () {
+    if (!('DataTransfer' in window) || !('HTMLCanvasElement' in window)) return;
+
+    var btnSubmit = document.getElementById('btnSalvarJogo');
+    var pendentes = 0;
+
+    function formatarTamanho(bytes) {
+        if (bytes >= 1048576) return (bytes / 1048576).toFixed(2).replace('.', ',') + ' MB';
+        return Math.max(1, Math.round(bytes / 1024)) + ' KB';
+    }
+
+    function atualizarBotao() {
+        if (!btnSubmit) return;
+        btnSubmit.disabled = pendentes > 0;
+    }
+
+    function otimizarArquivoInput(input) {
+        var arquivo = input.files && input.files[0];
+        var statusEl = input.parentElement ? input.parentElement.querySelector('.status-otimizacao') : null;
+        if (statusEl) statusEl.textContent = '';
+        if (!arquivo || arquivo.type === 'image/gif' || arquivo.type.indexOf('image/') !== 0) return;
+
+        var maxW = parseInt(input.getAttribute('data-max-w') || '1600', 10);
+        var maxH = parseInt(input.getAttribute('data-max-h') || '900', 10);
+        var alvoBytes = parseInt(input.getAttribute('data-alvo-kb') || '500', 10) * 1024;
+
+        pendentes++;
+        atualizarBotao();
+        if (statusEl) statusEl.textContent = 'Verificando dimensões da imagem...';
+
+        var urlObj = URL.createObjectURL(arquivo);
+        var img = new Image();
+
+        img.onload = function () {
+            URL.revokeObjectURL(urlObj);
+            var origW = img.naturalWidth || img.width;
+            var origH = img.naturalHeight || img.height;
+
+            if (origW <= maxW && origH <= maxH && arquivo.size <= alvoBytes) {
+                if (statusEl) {
+                    statusEl.textContent = '✓ Imagem já está em tamanho ideal (' + origW + '×' + origH + ' px • ' + formatarTamanho(arquivo.size) + ').';
+                }
+                pendentes = Math.max(0, pendentes - 1);
+                atualizarBotao();
+                return;
+            }
+
+            var escala = Math.min(maxW / origW, maxH / origH, 1);
+            var novoW = Math.max(1, Math.round(origW * escala));
+            var novoH = Math.max(1, Math.round(origH * escala));
+
+            var canvas = document.createElement('canvas');
+            canvas.width = novoW;
+            canvas.height = novoH;
+            var ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, novoW, novoH);
+
+            canvas.toBlob(function (blob) {
+                if (blob && (blob.size < arquivo.size || escala < 1)) {
+                    var nomeBase = arquivo.name.replace(/\.[^.]+$/, '') || 'imagem';
+                    var ext = blob.type === 'image/webp' ? '.webp' : '.jpg';
+                    var novoArquivo = new File([blob], nomeBase + ext, {
+                        type: blob.type,
+                        lastModified: Date.now()
+                    });
+                    var dt = new DataTransfer();
+                    dt.items.add(novoArquivo);
+                    input.files = dt.files;
+
+                    if (statusEl) {
+                        statusEl.textContent = '✓ Reduzida para tamanho ideal: '
+                            + formatarTamanho(arquivo.size) + ' → ' + formatarTamanho(novoArquivo.size)
+                            + ' (' + novoW + '×' + novoH + ' px).';
+                    }
+                } else if (statusEl) {
+                    statusEl.textContent = '';
+                }
+                pendentes = Math.max(0, pendentes - 1);
+                atualizarBotao();
+            }, 'image/webp', 0.84);
+        };
+
+        img.onerror = function () {
+            URL.revokeObjectURL(urlObj);
+            if (statusEl) statusEl.textContent = '';
+            pendentes = Math.max(0, pendentes - 1);
+            atualizarBotao();
+        };
+
+        img.src = urlObj;
+    }
+
+    var inputs = document.querySelectorAll('.input-imagem-otimizavel');
+    for (var i = 0; i < inputs.length; i++) {
+        inputs[i].addEventListener('change', function () {
+            otimizarArquivoInput(this);
+        });
+    }
+})();
+</script>
 
 <?php require_once __DIR__ . '/../partials/footer.php'; ?>

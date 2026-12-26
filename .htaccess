@@ -1,0 +1,29 @@
+# ============================================================================
+# PROTEÇÃO DO SERVIDOR WEB (APACHE) E LIMITES DE UPLOAD
+# ============================================================================
+
+# Desativa listagem de diretórios
+Options -Indexes
+
+# Bloqueia acesso HTTP direto a scripts SQL, arquivos de ambiente, documentação interna e metadados Git
+<FilesMatch "^(\.git|\.gitignore|\.env|setup\.sql|README\.md|.*\.log|.*\.bak)$">
+    Require all denied
+</FilesMatch>
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    # Bloqueia qualquer tentativa de acesso direto via URL às pastas internas
+    RewriteRule ^(\.git|config|classes|views)(/|$) - [F,L]
+</IfModule>
+
+# Permite envio de imagens maiores (até 32 MB por arquivo) para redimensionamento automático no servidor
+<IfModule php_module>
+    php_value upload_max_filesize 32M
+    php_value post_max_size 64M
+    php_value pcre.jit 0
+</IfModule>
+<IfModule mod_php.c>
+    php_value upload_max_filesize 32M
+    php_value post_max_size 64M
+    php_value pcre.jit 0
+</IfModule>

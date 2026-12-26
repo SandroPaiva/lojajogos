@@ -1,0 +1,2 @@
+# Bloqueia acesso HTTP externo a todos os arquivos de configuração e credenciais
+Require all denied
