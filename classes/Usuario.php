@@ -1,74 +1,107 @@
 <?php
+
 class Usuario {
-    private $conn;
-    private $tabela = "usuarios";
+    private PDO $conn;
+    private string $tabela = 'usuarios';
 
-    public $id;
-    public $nome;
-    public $email;
-    public $senha;
-    public $papel = 'cliente'; // Valor padrão
+    public ?int $id = null;
+    public ?int $loja_id = null;
+    public string $nome = '';
+    public string $email = '';
+    public string $senha = '';
+    public string $papel = 'cliente';
+    public string $erro = '';
 
-    public function __construct($db) {
+    public function __construct(PDO $db) {
         $this->conn = $db;
     }
 
-    public function registrar() {
-        $query = "INSERT INTO " . $this->tabela . " SET nome = :nome, email = :email, senha = :senha, papel = :papel";
-        $stmt = $this->conn->prepare($query);
+    public function registrar(): bool {
+        $this->nome = trim(strip_tags($this->nome));
+        $this->email = trim(strip_tags($this->email));
 
-        // Sanitização de entradas comuns
-        $this->nome = strip_tags($this->nome);
-        $this->email = strip_tags($this->email);
-        
-        // AVISO DE SEGURANÇA: NUNCA usamos strip_tags na senha! 
-        // O usuário pode legitimamente usar "<" ou ">" na senha dele.
-        
-        // Geração do Hash Forte
+        if (empty($this->loja_id) || $this->loja_id <= 0) {
+            $this->erro = 'Selecione uma loja válida para realizar o cadastro.';
+            return false;
+        }
+        if ($this->nome === '') {
+            $this->erro = 'Informe seu nome completo.';
+            return false;
+        }
+        if (!filter_var($this->email, FILTER_VALIDATE_EMAIL)) {
+            $this->erro = 'Informe um endereço de e-mail válido.';
+            return false;
+        }
+        if (strlen($this->senha) < 6) {
+            $this->erro = 'A senha deve ter no mínimo 6 caracteres.';
+            return false;
+        }
+        if (!in_array($this->papel, ['cliente', 'admin'], true)) {
+            $this->papel = 'cliente';
+        }
+
+        // Verifica duplicidade de e-mail dentro do mesmo tenant (loja_id)
+        $stmtCheck = $this->conn->prepare(
+            "SELECT id FROM {$this->tabela} WHERE loja_id = :loja_id AND email = :email LIMIT 1"
+        );
+        $stmtCheck->execute([
+            ':loja_id' => $this->loja_id,
+            ':email' => $this->email,
+        ]);
+        if ($stmtCheck->fetch()) {
+            $this->erro = 'Este e-mail já está cadastrado nesta loja.';
+            return false;
+        }
+
+        // NUNCA aplicamos strip_tags na senha para preservar caracteres especiais legítimos
         $senha_hash = password_hash($this->senha, PASSWORD_DEFAULT);
 
-        // Bind dos valores
-        $stmt->bindParam(":nome", $this->nome);
-        $stmt->bindParam(":email", $this->email);
-        $stmt->bindParam(":senha", $senha_hash); // Salvamos o hash, não a senha bruta!
-        $stmt->bindParam(":papel", $this->papel);
+        $query = "INSERT INTO {$this->tabela} (loja_id, nome, email, senha, papel)
+                  VALUES (:loja_id, :nome, :email, :senha, :papel)";
+        $stmt = $this->conn->prepare($query);
 
         try {
-            if($stmt->execute()) {
+            if ($stmt->execute([
+                ':loja_id' => $this->loja_id,
+                ':nome' => $this->nome,
+                ':email' => $this->email,
+                ':senha' => $senha_hash,
+                ':papel' => $this->papel,
+            ])) {
+                $this->id = (int)$this->conn->lastInsertId();
                 return true;
             }
-        } catch(PDOException $e) {
+        } catch (PDOException $e) {
             error_log("Erro ao registrar usuário: " . $e->getMessage());
+            $this->erro = 'Erro interno ao concluir o cadastro.';
         }
+
         return false;
     }
-    // Método para autenticar o usuário
-    public function fazerLogin($email_digitado, $senha_digitada) {
-        // 1. Buscamos o usuário no banco APENAS pelo email
-        $query = "SELECT id, nome, senha, papel FROM " . $this->tabela . " WHERE email = :email LIMIT 1";
+
+    public function fazerLogin(int $loja_id, string $email_digitado, string $senha_digitada): bool {
+        $email_limpo = trim(strip_tags($email_digitado));
+
+        $query = "SELECT id, loja_id, nome, email, senha, papel
+                  FROM {$this->tabela}
+                  WHERE loja_id = :loja_id AND email = :email
+                  LIMIT 1";
         $stmt = $this->conn->prepare($query);
-        
-        $email_digitado = strip_tags($email_digitado);
-        $stmt->bindParam(':email', $email_digitado);
-        $stmt->execute();
+        $stmt->execute([
+            ':loja_id' => $loja_id,
+            ':email' => $email_limpo,
+        ]);
 
-        // 2. Verifica se encontrou algum usuário com esse email
-        if($stmt->rowCount() > 0) {
-            $row = $stmt->fetch(PDO::FETCH_ASSOC);
-            $hash_salvo = $row['senha'];
-
-            // 3. A mágica da segurança: o PHP compara a senha digitada em texto puro com o hash complexo do banco
-            if(password_verify($senha_digitada, $hash_salvo)) {
-                // Login bem-sucedido! (Preenchemos o objeto com os dados do banco)
-                $this->id = $row['id'];
-                $this->nome = $row['nome'];
-                $this->papel = $row['papel'];
-                return true;
-            }
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if ($row && password_verify($senha_digitada, $row['senha'])) {
+            $this->id = (int)$row['id'];
+            $this->loja_id = (int)$row['loja_id'];
+            $this->nome = $row['nome'];
+            $this->email = $row['email'];
+            $this->papel = $row['papel'];
+            return true;
         }
-        
-        // Retorna falso se o email não existir OU se a senha estiver errada
+
         return false;
     }
 }
-?>
